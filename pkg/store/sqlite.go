@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hanzoai/sqlite"
+	"hanzo.ai/sqlite"
 
 	"github.com/hanzoai/collab/pkg/frame"
 )

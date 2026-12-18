@@ -4,7 +4,7 @@ package metrics
 import (
 	"net/http"
 
-	metric "github.com/luxfi/metric"
+	metric "lux.network/metric"
 )
 
 var (
