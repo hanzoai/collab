@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -35,7 +36,7 @@ type Claims struct {
 // Verifier resolves JWKS keys and validates tokens. Safe for concurrent use.
 type Verifier struct {
 	jwksURL string
-	issuer  string
+	issuers []string
 	client  *http.Client
 
 	mu      sync.RWMutex
@@ -53,12 +54,17 @@ type Verifier struct {
 	minRefresh time.Duration
 }
 
+// PlatformIssuers are the platform's two issuer spellings while it moves from
+// hanzo.id to hanzo.ai. An organization's own issuer, https://hanzo.ai/<org>, is
+// neither of them.
+var PlatformIssuers = []string{"https://hanzo.ai", "https://hanzo.id"}
+
 // New constructs a Verifier against the IAM JWKS URL. A token is accepted only
-// when its iss is issuer.
-func New(jwksURL, issuer string) *Verifier {
+// when its iss is exactly one of issuers; with none, nothing is accepted.
+func New(jwksURL string, issuers ...string) *Verifier {
 	return &Verifier{
 		jwksURL:    jwksURL,
-		issuer:     issuer,
+		issuers:    slices.Clone(issuers),
 		client:     &http.Client{Timeout: 10 * time.Second},
 		keys:       map[string]crypto.PublicKey{},
 		ttl:        10 * time.Minute,
@@ -78,12 +84,15 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Claims, error) {
 			return nil, errors.New("token names no key id")
 		}
 		return v.lookupKey(ctx, kid)
-	}, jwt.WithValidMethods(validMethods), jwt.WithIssuer(v.issuer))
+	}, jwt.WithValidMethods(validMethods))
 	if err != nil {
 		return nil, err
 	}
 	if !tok.Valid {
 		return nil, errors.New("token invalid")
+	}
+	if !slices.Contains(v.issuers, claims.Issuer) {
+		return nil, fmt.Errorf("issuer %q is not trusted", claims.Issuer)
 	}
 	return claims, nil
 }
@@ -216,6 +225,11 @@ func (v *Verifier) fetch(ctx context.Context) error {
 		if pk := k.public(); pk != nil {
 			next[k.Kid] = pk
 		}
+	}
+	if len(next) == 0 {
+		// An answer with no usable key is a failed read: the set already held stays,
+		// and ages toward maxStale, instead of being replaced by nothing.
+		return errors.New("jwks fetch: no usable signing keys")
 	}
 	v.mu.Lock()
 	v.keys = next
