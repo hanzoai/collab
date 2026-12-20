@@ -35,6 +35,7 @@ func main() {
 func run() error {
 	addr := envOr("COLLAB_ADDR", ":3078")
 	jwksURL := envOr("IAM_JWKS_URL", "https://hanzo.id/v1/iam/.well-known/jwks")
+	issuer := envOr("IAM_ISSUER", "https://hanzo.id")
 
 	s, err := newStore()
 	if err != nil {
@@ -46,7 +47,7 @@ func run() error {
 
 	srv := server.New(server.Config{
 		Version: Version,
-		Verify:  auth.New(jwksURL),
+		Verify:  auth.New(jwksURL, issuer),
 		Store:   s,
 	})
 

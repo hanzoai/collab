@@ -18,6 +18,9 @@ import (
 
 var b64 = base64.RawURLEncoding
 
+// testIssuer is the issuer the verifiers under test are pinned to.
+const testIssuer = "https://iam.test"
+
 func akpServer(t *testing.T, kid string, pk *mldsa.PublicKey) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -40,7 +43,7 @@ func signMLDSA(t *testing.T, sk *mldsa.PrivateKey, kid string) string {
 	t.Helper()
 	tok := jwt.NewWithClaims(authz.SigningMethodMLDSA65, &Claims{
 		Owner:            "hanzo",
-		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
+		RegisteredClaims: jwt.RegisteredClaims{Issuer: testIssuer, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
 	})
 	tok.Header["kid"] = kid
 	raw, err := tok.SignedString(sk)
@@ -60,12 +63,12 @@ func assemble(t *testing.T, header map[string]any, payload map[string]any, sig [
 }
 
 func claimsExp() map[string]any {
-	return map[string]any{"owner": "hanzo", "exp": time.Now().Add(time.Hour).Unix()}
+	return map[string]any{"iss": testIssuer, "owner": "hanzo", "exp": time.Now().Add(time.Hour).Unix()}
 }
 
 func TestMLDSA65AcceptedThroughPublishedAKPKey(t *testing.T) {
 	sk := newMLDSA(t)
-	v := New(akpServer(t, "k1", sk.PublicKey()).URL)
+	v := New(akpServer(t, "k1", sk.PublicKey()).URL, testIssuer)
 	c, err := v.Verify(context.Background(), signMLDSA(t, sk, "k1"))
 	if err != nil {
 		t.Fatalf("ML-DSA-65 token refused: %v", err)
@@ -78,7 +81,7 @@ func TestMLDSA65AcceptedThroughPublishedAKPKey(t *testing.T) {
 func TestMLDSA65Refusals(t *testing.T) {
 	sk := newMLDSA(t)
 	other := newMLDSA(t)
-	v := New(akpServer(t, "k1", sk.PublicKey()).URL)
+	v := New(akpServer(t, "k1", sk.PublicKey()).URL, testIssuer)
 	good := signMLDSA(t, sk, "k1")
 
 	// Tamper: change the payload, keep the signature.
@@ -113,7 +116,7 @@ func TestMLDSA65Refusals(t *testing.T) {
 
 func TestMLDSA65ContextBoundSignatureRefused(t *testing.T) {
 	sk := newMLDSA(t)
-	v := New(akpServer(t, "k1", sk.PublicKey()).URL)
+	v := New(akpServer(t, "k1", sk.PublicKey()).URL, testIssuer)
 	hdr := map[string]any{"alg": "ML-DSA-65", "kid": "k1", "typ": "JWT"}
 	h, _ := json.Marshal(hdr)
 	p, _ := json.Marshal(claimsExp())
@@ -148,7 +151,7 @@ func TestJWKMutationsResolveNoKey(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]any{"keys": []authz.JWK{j}})
 			}))
 			defer srv.Close()
-			if _, err := New(srv.URL).Verify(context.Background(), good); err == nil {
+			if _, err := New(srv.URL, testIssuer).Verify(context.Background(), good); err == nil {
 				t.Fatal("token accepted through a malformed JWK")
 			}
 		})
@@ -164,7 +167,7 @@ func TestBadSiblingDoesNotDenyGoodKey(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []authz.JWK{bad, authz.PublicJWK("k1", sk.PublicKey())}})
 	}))
 	defer srv.Close()
-	if _, err := New(srv.URL).Verify(context.Background(), signMLDSA(t, sk, "k1")); err != nil {
+	if _, err := New(srv.URL, testIssuer).Verify(context.Background(), signMLDSA(t, sk, "k1")); err != nil {
 		t.Fatalf("good key denied by a bad sibling: %v", err)
 	}
 }
@@ -173,7 +176,7 @@ func hs256(t *testing.T, sk *mldsa.PrivateKey, kid string) string {
 	t.Helper()
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, &Claims{
 		Owner:            "hanzo",
-		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
+		RegisteredClaims: jwt.RegisteredClaims{Issuer: testIssuer, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
 	})
 	tok.Header["kid"] = kid
 	raw, err := tok.SignedString(sk.PublicKey().Bytes())
@@ -208,7 +211,7 @@ func TestStage1StillAcceptsRS256(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv, _ := jwksServer(t, "good", &key.PublicKey)
-	if _, err := New(srv.URL).Verify(context.Background(), sign(t, key, "good")); err != nil {
+	if _, err := New(srv.URL, testIssuer).Verify(context.Background(), sign(t, key, "good")); err != nil {
 		t.Fatalf("RS256 refused at stage 1: %v", err)
 	}
 }

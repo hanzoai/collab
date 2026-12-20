@@ -117,7 +117,7 @@ func sign(t *testing.T, key *rsa.PrivateKey, kid string) string {
 	t.Helper()
 	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, &Claims{
 		Owner:            "hanzo",
-		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
+		RegisteredClaims: jwt.RegisteredClaims{Issuer: testIssuer, ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
 	})
 	tok.Header["kid"] = kid
 	raw, err := tok.SignedString(key)
@@ -135,7 +135,7 @@ func TestUnknownKidFetchesAtMostOncePerWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv, fetches := jwksServer(t, "good", &key.PublicKey)
-	v := New(srv.URL)
+	v := New(srv.URL, testIssuer)
 
 	if _, err := v.Verify(context.Background(), sign(t, key, "good")); err != nil {
 		t.Fatalf("valid token refused: %v", err)
@@ -167,7 +167,7 @@ func TestUnknownKidRefetchesAfterWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv, fetches := jwksServer(t, "good", &key.PublicKey)
-	v := New(srv.URL)
+	v := New(srv.URL, testIssuer)
 	v.minRefresh = 500 * time.Millisecond
 
 	if _, err := v.Verify(context.Background(), sign(t, key, "new")); err == nil {
@@ -191,7 +191,7 @@ func TestCancelledCallerDoesNotPoisonWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv, _ := jwksServer(t, "good", &key.PublicKey)
-	v := New(srv.URL)
+	v := New(srv.URL, testIssuer)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -220,7 +220,7 @@ func TestFailedRefreshKeepsCachedKeys(t *testing.T) {
 		good.Config.Handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	v := New(srv.URL)
+	v := New(srv.URL, testIssuer)
 	v.ttl = time.Millisecond
 	v.minRefresh = 0
 

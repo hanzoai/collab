@@ -38,6 +38,7 @@ type Claims struct {
 // Verifier resolves JWKS keys and validates tokens. Safe for concurrent use.
 type Verifier struct {
 	jwksURL string
+	issuer  string
 	client  *http.Client
 
 	mu      sync.RWMutex
@@ -46,18 +47,21 @@ type Verifier struct {
 	ttl     time.Duration
 
 	// A token whose kid the cached set lacks forces a fetch, and anyone can
-	// send one, so fetches are spaced at least minRefresh apart: a caller
-	// inside the window gets the last fetch's outcome instead of a new fetch.
+	// send one, so fetches are spaced at least minRefresh apart, whether the
+	// last one succeeded or not: a caller inside the window gets the last
+	// fetch's outcome instead of a new fetch, and waits for one in flight.
 	refreshMu  sync.Mutex
 	attempted  time.Time
 	lastErr    error
 	minRefresh time.Duration
 }
 
-// New constructs a Verifier against the IAM JWKS URL.
-func New(jwksURL string) *Verifier {
+// New constructs a Verifier against the IAM JWKS URL. A token is accepted only
+// when its iss is issuer.
+func New(jwksURL, issuer string) *Verifier {
 	return &Verifier{
 		jwksURL:    jwksURL,
+		issuer:     issuer,
 		client:     &http.Client{Timeout: 10 * time.Second},
 		keys:       map[string]crypto.PublicKey{},
 		ttl:        10 * time.Minute,
@@ -78,7 +82,7 @@ func (v *Verifier) Verify(ctx context.Context, raw string) (*Claims, error) {
 			return nil, errors.New("token names no key id")
 		}
 		return v.lookupKey(ctx, kid)
-	}, jwt.WithValidMethods(validMethods))
+	}, jwt.WithValidMethods(validMethods), jwt.WithIssuer(v.issuer))
 	if err != nil {
 		return nil, err
 	}
@@ -112,10 +116,17 @@ func ExtractToken(r *http.Request) string {
 	return ""
 }
 
+// maxStale is the oldest a held set may be and still be served after IAM stops
+// answering: four TTLs, never under an hour (a token lives an hour). Past it the
+// set holds nothing, so a key IAM removed does not verify for as long as IAM
+// stays down.
+func (v *Verifier) maxStale() time.Duration { return max(4*v.ttl, time.Hour) }
+
 // lookupKey returns the key for kid, refreshing the JWKS when the cached set
 // is stale or lacks kid. A key the last good fetch published still verifies
-// when a refresh fails, so an IAM outage does not refuse the tokens IAM has
-// already vouched for; a successful refresh that drops a key revokes it.
+// when a refresh fails, so a short IAM outage does not refuse the tokens IAM
+// has already vouched for, until the set is older than maxStale; a successful
+// refresh that drops a key revokes it.
 func (v *Verifier) lookupKey(ctx context.Context, kid string) (crypto.PublicKey, error) {
 	v.mu.RLock()
 	k, ok := v.keys[kid]
@@ -128,6 +139,12 @@ func (v *Verifier) lookupKey(ctx context.Context, kid string) (crypto.PublicKey,
 	err := v.refresh(ctx)
 	v.mu.RLock()
 	defer v.mu.RUnlock()
+	if time.Since(v.fetched) >= v.maxStale() {
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("key set is older than the bound")
+	}
 	if k, ok := v.keys[kid]; ok {
 		return k, nil
 	}
