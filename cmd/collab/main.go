@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,8 +35,16 @@ func main() {
 
 func run() error {
 	addr := envOr("COLLAB_ADDR", ":3078")
-	jwksURL := envOr("IAM_JWKS_URL", "https://hanzo.id/v1/iam/.well-known/jwks")
-	issuer := envOr("IAM_ISSUER", "https://hanzo.id")
+	jwksURL := envOr("IAM_JWKS_URL", "https://hanzo.ai/v1/iam/.well-known/jwks")
+	issuers := auth.PlatformIssuers
+	if list := envOr("IAM_ISSUER", ""); list != "" {
+		issuers = nil
+		for item := range strings.SplitSeq(list, ",") {
+			if item = strings.Trim(item, " \t"); item != "" {
+				issuers = append(issuers, item)
+			}
+		}
+	}
 
 	s, err := newStore()
 	if err != nil {
@@ -47,7 +56,7 @@ func run() error {
 
 	srv := server.New(server.Config{
 		Version: Version,
-		Verify:  auth.New(jwksURL, issuer),
+		Verify:  auth.New(jwksURL, issuers...),
 		Store:   s,
 	})
 
