@@ -112,7 +112,7 @@ func sign(t *testing.T, sk *mldsa.PrivateKey, kid string) string { return signML
 func TestUnknownKidFetchesAtMostOncePerWindow(t *testing.T) {
 	key := newMLDSA(t)
 	srv, fetches := jwksServer(t, "good", key.PublicKey())
-	v := New(srv.URL)
+	v := New(srv.URL, testIssuer)
 
 	if _, err := v.Verify(context.Background(), sign(t, key, "good")); err != nil {
 		t.Fatalf("valid token refused: %v", err)
@@ -141,7 +141,7 @@ func TestUnknownKidFetchesAtMostOncePerWindow(t *testing.T) {
 func TestUnknownKidRefetchesAfterWindow(t *testing.T) {
 	key := newMLDSA(t)
 	srv, fetches := jwksServer(t, "good", key.PublicKey())
-	v := New(srv.URL)
+	v := New(srv.URL, testIssuer)
 	v.minRefresh = 500 * time.Millisecond
 
 	if _, err := v.Verify(context.Background(), sign(t, key, "new")); err == nil {
@@ -162,7 +162,7 @@ func TestUnknownKidRefetchesAfterWindow(t *testing.T) {
 func TestCancelledCallerDoesNotPoisonWindow(t *testing.T) {
 	key := newMLDSA(t)
 	srv, _ := jwksServer(t, "good", key.PublicKey())
-	v := New(srv.URL)
+	v := New(srv.URL, testIssuer)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -188,7 +188,7 @@ func TestFailedRefreshKeepsCachedKeys(t *testing.T) {
 		good.Config.Handler.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	v := New(srv.URL)
+	v := New(srv.URL, testIssuer)
 	v.ttl = time.Millisecond
 	v.minRefresh = 0
 

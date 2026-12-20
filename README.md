@@ -35,8 +35,10 @@ new WebSocket(url, ["yjs", "bearer." + token])
 
 A `?token=` query parameter is not read: the edge writes query strings to
 its access log. Tokens are verified against the IAM JWKS at `IAM_JWKS_URL`
-(default `https://hanzo.id/v1/iam/.well-known/jwks`); when a refresh fails,
-the keys of the last good fetch keep verifying.
+(default `https://hanzo.id/v1/iam/.well-known/jwks`) and must carry
+`iss` equal to `IAM_ISSUER` (default `https://hanzo.id`). The JWKS is fetched at
+most once per 30 seconds; when a refresh fails, the keys of the last good fetch
+keep verifying for at most an hour.
 
 ## Sync protocol
 
@@ -94,6 +96,7 @@ go run ./cmd/collab
 | `COLLAB_SQLITE_PATH` | `collab.db` (a file path; a `file:` URI is refused) |
 | `COLLAB_STORE_BYTES` | `67108864` (64 MiB database file cap)    |
 | `IAM_JWKS_URL`       | `https://hanzo.id/v1/iam/.well-known/jwks`      |
+| `IAM_ISSUER`         | `https://hanzo.id`                       |
 
 ## Build
 
