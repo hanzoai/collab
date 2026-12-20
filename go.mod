@@ -5,7 +5,7 @@ go 1.27.1
 require (
 	github.com/coder/websocket v1.8.12
 	github.com/golang-jwt/jwt/v5 v5.3.1
-	hanzo.ai/authz v1.10.51-0.20261220122416-30793de47c19
+	hanzo.ai/authz v1.10.53
 	hanzo.ai/sqlite v0.5.12
 	lux.network/metric v1.11.5
 )
