@@ -2,6 +2,9 @@ package auth
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/mldsa"
 	"crypto/rand"
 	"crypto/rsa"
@@ -200,15 +203,48 @@ func splitJWS(t *testing.T, raw string) [3]string {
 	return out
 }
 
-// Classical tokens stay accepted at stage 1: the deployed verifier still reads
-// the RS256 tokens IAM signed before issuance moved.
-func TestStage1StillAcceptsRS256(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
+// RS256, ES256 and EdDSA tokens, and RSA/EC/OKP JWKs, are refused: ML-DSA-65 is
+// the only signature IAM issues and the only one read.
+func TestClassicalTokensAndKeysRefused(t *testing.T) {
+	sk := newMLDSA(t)
+	v := New(akpServer(t, "k1", sk.PublicKey()).URL)
+	sig := make([]byte, 256)
+	for _, alg := range []string{"RS256", "RS384", "RS512", "PS256", "ES256", "ES384", "ES512", "EdDSA"} {
+		t.Run(alg, func(t *testing.T) {
+			raw := assemble(t, map[string]any{"alg": alg, "kid": "k1", "typ": "JWT"}, claimsExp(), sig)
+			if _, err := v.Verify(context.Background(), raw); err == nil {
+				t.Fatal("classical token accepted")
+			}
+		})
+	}
+	rk, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, _ := jwksServer(t, "good", &key.PublicKey)
-	if _, err := New(srv.URL).Verify(context.Background(), sign(t, key, "good")); err != nil {
-		t.Fatalf("RS256 refused at stage 1: %v", err)
+	ek, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ed, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, jwk := range map[string]map[string]any{
+		"rsa jwk": {"kty": "RSA", "kid": "k1", "alg": "RS256", "use": "sig",
+			"n": b64.EncodeToString(rk.N.Bytes()), "e": "AQAB"},
+		"ec jwk": {"kty": "EC", "kid": "k1", "alg": "ES256", "use": "sig", "crv": "P-256",
+			"x": b64.EncodeToString(ek.X.Bytes()), "y": b64.EncodeToString(ek.Y.Bytes())},
+		"okp jwk": {"kty": "OKP", "kid": "k1", "alg": "EdDSA", "use": "sig", "crv": "Ed25519",
+			"x": b64.EncodeToString(ed)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]any{jwk}})
+			}))
+			defer srv.Close()
+			if _, err := New(srv.URL).Verify(context.Background(), signMLDSA(t, sk, "k1")); err == nil {
+				t.Fatal("token verified through a classical JWK")
+			}
+		})
 	}
 }

@@ -9,12 +9,9 @@ package auth
 import (
 	"context"
 	"crypto"
-	"crypto/rsa"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math/big"
 	"net/http"
 	"net/url"
 	"strings"
@@ -65,9 +62,8 @@ func New(jwksURL string) *Verifier {
 	}
 }
 
-// validMethods are the JWS algs a token may name; the key found under its kid
-// must belong to that alg, which each signing method checks.
-var validMethods = []string{authz.AlgMLDSA65, "RS256", "RS384", "RS512"}
+// validMethods are the JWS algs a token may name: ML-DSA-65 only.
+var validMethods = []string{authz.AlgMLDSA65}
 
 // Verify parses + validates a raw bearer token, returning the typed claims.
 func (v *Verifier) Verify(ctx context.Context, raw string) (*Claims, error) {
@@ -143,28 +139,16 @@ type jwk struct {
 	Use string `json:"use"`
 	Kid string `json:"kid"`
 	Pub string `json:"pub"`
-	N   string `json:"n"`
-	E   string `json:"e"`
 }
 
 // public returns the verification key a JWK publishes, or nil when the entry is
-// not a usable signing key; one bad entry never denies its siblings.
+// not an ML-DSA-65 AKP signing key; one bad entry never denies its siblings.
 func (k jwk) public() crypto.PublicKey {
-	switch k.Kty {
-	case authz.KtyAKP:
-		pk, err := authz.JWK{Kty: k.Kty, Alg: k.Alg, Use: k.Use, Kid: k.Kid, Pub: k.Pub}.PublicKey()
-		if err != nil {
-			return nil
-		}
-		return pk
-	case "RSA":
-		pk, err := decodeRSA(k.N, k.E)
-		if err != nil {
-			return nil
-		}
-		return pk
+	pk, err := authz.JWK{Kty: k.Kty, Alg: k.Alg, Use: k.Use, Kid: k.Kid, Pub: k.Pub}.PublicKey()
+	if err != nil {
+		return nil
 	}
-	return nil
+	return pk
 }
 
 type jwks struct {
@@ -221,20 +205,4 @@ func (v *Verifier) fetch(ctx context.Context) error {
 	v.fetched = time.Now()
 	v.mu.Unlock()
 	return nil
-}
-
-func decodeRSA(nB64, eB64 string) (*rsa.PublicKey, error) {
-	n, err := base64.RawURLEncoding.DecodeString(nB64)
-	if err != nil {
-		return nil, err
-	}
-	e, err := base64.RawURLEncoding.DecodeString(eB64)
-	if err != nil {
-		return nil, err
-	}
-	ei := new(big.Int).SetBytes(e).Int64()
-	return &rsa.PublicKey{
-		N: new(big.Int).SetBytes(n),
-		E: int(ei),
-	}, nil
 }

@@ -2,12 +2,9 @@ package auth
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"encoding/base64"
+	"crypto/mldsa"
 	"encoding/json"
 	"fmt"
-	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -15,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
+	"hanzo.ai/authz"
 )
 
 func TestExtractToken(t *testing.T) {
@@ -96,45 +93,25 @@ func TestExtractToken(t *testing.T) {
 	}
 }
 
-// jwksServer serves one RSA key under kid and counts the fetches it answers.
-func jwksServer(t *testing.T, kid string, pub *rsa.PublicKey) (*httptest.Server, *atomic.Int32) {
+// jwksServer serves one ML-DSA-65 key under kid and counts the fetches it answers.
+func jwksServer(t *testing.T, kid string, pk *mldsa.PublicKey) (*httptest.Server, *atomic.Int32) {
 	t.Helper()
 	var fetches atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		fetches.Add(1)
-		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
-			"kty": "RSA",
-			"kid": kid,
-			"n":   base64.RawURLEncoding.EncodeToString(pub.N.Bytes()),
-			"e":   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(pub.E)).Bytes()),
-		}}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []authz.JWK{authz.PublicJWK(kid, pk)}})
 	}))
 	t.Cleanup(srv.Close)
 	return srv, &fetches
 }
 
-func sign(t *testing.T, key *rsa.PrivateKey, kid string) string {
-	t.Helper()
-	tok := jwt.NewWithClaims(jwt.SigningMethodRS256, &Claims{
-		Owner:            "hanzo",
-		RegisteredClaims: jwt.RegisteredClaims{ExpiresAt: jwt.NewNumericDate(time.Now().Add(time.Hour))},
-	})
-	tok.Header["kid"] = kid
-	raw, err := tok.SignedString(key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return raw
-}
+func sign(t *testing.T, sk *mldsa.PrivateKey, kid string) string { return signMLDSA(t, sk, kid) }
 
 // A token naming an unknown kid must not buy a JWKS fetch: inside the
 // refresh window every such token is refused on the cached set.
 func TestUnknownKidFetchesAtMostOncePerWindow(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, fetches := jwksServer(t, "good", &key.PublicKey)
+	key := newMLDSA(t)
+	srv, fetches := jwksServer(t, "good", key.PublicKey())
 	v := New(srv.URL)
 
 	if _, err := v.Verify(context.Background(), sign(t, key, "good")); err != nil {
@@ -162,11 +139,8 @@ func TestUnknownKidFetchesAtMostOncePerWindow(t *testing.T) {
 // Past the window an unknown kid fetches again, once, so a key IAM has just
 // rotated in is picked up.
 func TestUnknownKidRefetchesAfterWindow(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, fetches := jwksServer(t, "good", &key.PublicKey)
+	key := newMLDSA(t)
+	srv, fetches := jwksServer(t, "good", key.PublicKey())
 	v := New(srv.URL)
 	v.minRefresh = 500 * time.Millisecond
 
@@ -186,11 +160,8 @@ func TestUnknownKidRefetchesAfterWindow(t *testing.T) {
 // A handshake whose context is already cancelled must not record a failed
 // fetch that every other caller inside the window would then inherit.
 func TestCancelledCallerDoesNotPoisonWindow(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	srv, _ := jwksServer(t, "good", &key.PublicKey)
+	key := newMLDSA(t)
+	srv, _ := jwksServer(t, "good", key.PublicKey())
 	v := New(srv.URL)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -206,11 +177,8 @@ func TestCancelledCallerDoesNotPoisonWindow(t *testing.T) {
 // Once the cached set is stale, a refresh that fails still lets the keys the
 // last good fetch published verify; a kid it never published stays refused.
 func TestFailedRefreshKeepsCachedKeys(t *testing.T) {
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	good, _ := jwksServer(t, "good", &key.PublicKey)
+	key := newMLDSA(t)
+	good, _ := jwksServer(t, "good", key.PublicKey())
 	var down atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if down.Load() {
