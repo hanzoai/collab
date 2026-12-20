@@ -151,7 +151,9 @@ func TestBroadcastStoresOnlyContent(t *testing.T) {
 // failStore refuses every Load.
 type failStore struct{ memStore }
 
-func (*failStore) Load(context.Context, string) ([][]byte, error) { return nil, errors.New("store down") }
+func (*failStore) Load(context.Context, string) ([][]byte, error) {
+	return nil, errors.New("store down")
+}
 
 // A Join whose Load fails must leave the registry as it found it; otherwise
 // every failed join of a new doc id holds a Room forever.
