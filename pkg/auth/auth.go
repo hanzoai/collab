@@ -8,6 +8,7 @@ package auth
 
 import (
 	"context"
+	"crypto"
 	"crypto/rsa"
 	"encoding/base64"
 	"encoding/json"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	"hanzo.ai/authz"
 )
 
 // Claims is the subset of IAM token claims the collab service uses.
@@ -39,7 +41,7 @@ type Verifier struct {
 	client  *http.Client
 
 	mu      sync.RWMutex
-	keys    map[string]*rsa.PublicKey
+	keys    map[string]crypto.PublicKey
 	fetched time.Time
 	ttl     time.Duration
 
@@ -57,22 +59,26 @@ func New(jwksURL string) *Verifier {
 	return &Verifier{
 		jwksURL:    jwksURL,
 		client:     &http.Client{Timeout: 10 * time.Second},
-		keys:       map[string]*rsa.PublicKey{},
+		keys:       map[string]crypto.PublicKey{},
 		ttl:        10 * time.Minute,
 		minRefresh: 30 * time.Second,
 	}
 }
 
+// validMethods are the JWS algs a token may name; the key found under its kid
+// must belong to that alg, which each signing method checks.
+var validMethods = []string{authz.AlgMLDSA65, "RS256", "RS384", "RS512"}
+
 // Verify parses + validates a raw bearer token, returning the typed claims.
 func (v *Verifier) Verify(ctx context.Context, raw string) (*Claims, error) {
 	claims := &Claims{}
 	tok, err := jwt.ParseWithClaims(raw, claims, func(t *jwt.Token) (any, error) {
-		if _, ok := t.Method.(*jwt.SigningMethodRSA); !ok {
-			return nil, fmt.Errorf("unexpected signing method: %v", t.Header["alg"])
-		}
 		kid, _ := t.Header["kid"].(string)
+		if kid == "" {
+			return nil, errors.New("token names no key id")
+		}
 		return v.lookupKey(ctx, kid)
-	})
+	}, jwt.WithValidMethods(validMethods))
 	if err != nil {
 		return nil, err
 	}
@@ -110,7 +116,7 @@ func ExtractToken(r *http.Request) string {
 // is stale or lacks kid. A key the last good fetch published still verifies
 // when a refresh fails, so an IAM outage does not refuse the tokens IAM has
 // already vouched for; a successful refresh that drops a key revokes it.
-func (v *Verifier) lookupKey(ctx context.Context, kid string) (*rsa.PublicKey, error) {
+func (v *Verifier) lookupKey(ctx context.Context, kid string) (crypto.PublicKey, error) {
 	v.mu.RLock()
 	k, ok := v.keys[kid]
 	fresh := time.Since(v.fetched) < v.ttl
@@ -133,9 +139,32 @@ func (v *Verifier) lookupKey(ctx context.Context, kid string) (*rsa.PublicKey, e
 
 type jwk struct {
 	Kty string `json:"kty"`
+	Alg string `json:"alg"`
+	Use string `json:"use"`
 	Kid string `json:"kid"`
+	Pub string `json:"pub"`
 	N   string `json:"n"`
 	E   string `json:"e"`
+}
+
+// public returns the verification key a JWK publishes, or nil when the entry is
+// not a usable signing key; one bad entry never denies its siblings.
+func (k jwk) public() crypto.PublicKey {
+	switch k.Kty {
+	case authz.KtyAKP:
+		pk, err := authz.JWK{Kty: k.Kty, Alg: k.Alg, Use: k.Use, Kid: k.Kid, Pub: k.Pub}.PublicKey()
+		if err != nil {
+			return nil
+		}
+		return pk
+	case "RSA":
+		pk, err := decodeRSA(k.N, k.E)
+		if err != nil {
+			return nil
+		}
+		return pk
+	}
+	return nil
 }
 
 type jwks struct {
@@ -178,16 +207,14 @@ func (v *Verifier) fetch(ctx context.Context) error {
 	if err := json.NewDecoder(resp.Body).Decode(&doc); err != nil {
 		return err
 	}
-	next := map[string]*rsa.PublicKey{}
+	next := map[string]crypto.PublicKey{}
 	for _, k := range doc.Keys {
-		if k.Kty != "RSA" {
+		if k.Kid == "" || (k.Use != "" && k.Use != "sig") {
 			continue
 		}
-		pk, err := decodeRSA(k.N, k.E)
-		if err != nil {
-			continue
+		if pk := k.public(); pk != nil {
+			next[k.Kid] = pk
 		}
-		next[k.Kid] = pk
 	}
 	v.mu.Lock()
 	v.keys = next
