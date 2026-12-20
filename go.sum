@@ -63,6 +63,8 @@ google.golang.org/protobuf v1.36.11 h1:fV6ZwhNocDyBLK0dj+fg8ektcVegBBuEolpbTQyBN
 google.golang.org/protobuf v1.36.11/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 hanzo.ai/authz v1.10.51-0.20261220124433-b5c811728c03 h1:iyErVw4g/lJ62h5ty2JHxVjfjaSuGI/Ce1huLezkXUs=
 hanzo.ai/authz v1.10.51-0.20261220124433-b5c811728c03/go.mod h1:oR/xLqYQDehGMAwi8Y9c+83SPOCAXbYMVr0O636o+YE=
+hanzo.ai/authz v1.10.54 h1:j23VdxTEljd4ciR8BeHopFNRpYvL9Xv2E7mgwnMIK8M=
+hanzo.ai/authz v1.10.54/go.mod h1:oR/xLqYQDehGMAwi8Y9c+83SPOCAXbYMVr0O636o+YE=
 hanzo.ai/csqlite v0.1.4 h1:ER196WW41jGKnvZHQa70B5dZnIknPGbThzuHHCVjpFA=
 hanzo.ai/csqlite v0.1.4/go.mod h1:xerBKfUV5y95v7FZklcs5CesEqgZ4OZE6nDcCpB2hoQ=
 hanzo.ai/sqlcipher v0.1.2 h1:fFE2q8PwntxaTA5htr+2TNgfJy134OflpjXJ7wvtFMI=
